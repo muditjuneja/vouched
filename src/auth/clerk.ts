@@ -164,6 +164,25 @@ export async function revokeClerkSession(env: Env, sessionId: string, makeClient
   }
 }
 
+/** The Clerk cookies that carry a sign-in. Not __clerk_db_jwt: that identifies the browser on development instances, not a session. */
+const SESSION_COOKIES = ["__session", "__client_uat", "__refresh"];
+
+/**
+ * Set-Cookie values that remove every Clerk sign-in cookie this browser sent.
+ * Clerk sets each one twice, plain and with a per-instance suffix
+ * ("__session_Ab12Cd34"), and trusts either. Its session token is a JWT
+ * verified offline, so a copy left behind keeps working until it expires
+ * (about a minute) even though the session itself was revoked. Each is
+ * cleared both host-only and domain-wide, since Clerk uses both.
+ */
+export function signOutCookies(request: Request): string[] {
+  const sent = (request.headers.get("cookie") ?? "").split(";").map((pair) => pair.split("=")[0]!.trim());
+  const names = new Set([...SESSION_COOKIES, ...sent.filter((name) => SESSION_COOKIES.some((base) => name.startsWith(`${base}_`)))]);
+  const expired = "Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Secure; SameSite=Lax";
+  const domain = new URL(request.url).hostname;
+  return [...names].flatMap((name) => [`${name}=; ${expired}`, `${name}=; Domain=${domain}; ${expired}`]);
+}
+
 /**
  * Whether this browser looks signed in, from Clerk's `__client_uat` cookie
  * (a sign-in timestamp while signed in, "0" or absent once signed out). Only

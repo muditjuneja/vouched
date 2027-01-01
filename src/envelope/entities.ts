@@ -23,6 +23,15 @@ export function normalizeDomain(domainOrUrl: string): string {
   return host.startsWith("www.") ? host.slice(4) : host;
 }
 
+/** normalizeDomain for values we don't control (Google property listings, hand-typed rows): null instead of throwing when there's no hostname to read. */
+export function tryNormalizeDomain(domainOrUrl: string): string | null {
+  try {
+    return normalizeDomain(domainOrUrl);
+  } catch {
+    return null;
+  }
+}
+
 function normalizeUrl(url: string): string {
   const u = new URL(url);
   u.hash = "";

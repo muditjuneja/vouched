@@ -1,6 +1,7 @@
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import type { createClerkClient } from "@clerk/backend";
 import { describe, expect, it, vi } from "vitest";
-import { authenticateBillingRequest, authenticateDashboardRequest, getTenantEmail, looksSignedIn, revokeClerkSession } from "../../../src/auth/clerk";
+import { authenticateBillingRequest, authenticateDashboardRequest, getTenantEmail, looksSignedIn, revokeClerkSession, signOutCookies } from "../../../src/auth/clerk";
 import { ConfigError } from "../../../src/lib/errors";
 import type { Env } from "../../../src/types/env";
 
@@ -292,5 +293,47 @@ describe("looksSignedIn", () => {
     expect(looksSignedIn(new Request("https://vouchedhq.com/"))).toBe(false);
     expect(looksSignedIn(withCookie("__client_uat=0"))).toBe(false);
     expect(looksSignedIn(withCookie("__client_uat=1790000000; __client_uat_Ab12=0"))).toBe(false);
+  });
+});
+
+describe("signOutCookies", () => {
+  // Uses the real Clerk client: which cookies it accepts is the whole point.
+  const { publicKey, privateKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    publicKeyEncoding: { type: "spki", format: "pem" },
+    privateKeyEncoding: { type: "pkcs8", format: "pem" }
+  });
+  const publishableKey = `pk_live_${Buffer.from("clerk.vouchedhq.com$").toString("base64")}`;
+  const suffix = createHash("sha1").update(publishableKey).digest("base64url").slice(0, 8);
+  const env = fakeEnv({
+    CLERK_SECRET_KEY: "sk_live_x",
+    CLERK_PUBLISHABLE_KEY: publishableKey,
+    CLERK_JWT_KEY: publicKey
+  });
+
+  function sessionToken(): string {
+    const now = Math.floor(Date.now() / 1000);
+    const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
+    const body = `${encode({ alg: "RS256", typ: "JWT", kid: "ins_1" })}.${encode({ iss: "https://clerk.vouchedhq.com", sub: "user_1", sid: "sess_1", iat: now - 5, nbf: now - 10, exp: now + 55 })}`;
+    return `${body}.${Buffer.from(sign("RSA-SHA256", Buffer.from(body), privateKey)).toString("base64url")}`;
+  }
+
+  const requestWith = (jar: Map<string, string>) =>
+    new Request("https://vouchedhq.com/dashboard", { headers: { Cookie: [...jar].map(([k, v]) => `${k}=${v}`).join("; ") } });
+
+  it("leaves nothing Clerk still accepts, though the session token hasn't expired yet", async () => {
+    const token = sessionToken();
+    const uat = String(Math.floor(Date.now() / 1000) - 5);
+    const jar = new Map([["__session", token], [`__session_${suffix}`, token], ["__client_uat", uat], [`__client_uat_${suffix}`, uat]]);
+    expect((await authenticateDashboardRequest(requestWith(jar), env)).session?.userId).toBe("user_1");
+
+    // The old sign-out: only the plain names. The suffixed pair still signs in.
+    const plainOnly = new Map([...jar].filter(([name]) => name.endsWith(suffix)));
+    expect((await authenticateDashboardRequest(requestWith(plainOnly), env)).session?.userId).toBe("user_1");
+
+    for (const cookie of signOutCookies(requestWith(jar))) jar.delete(cookie.split("=")[0]!);
+    const after = await authenticateDashboardRequest(requestWith(jar), env);
+    expect(after.session).toBeNull();
+    expect(after.handshakeRedirect).toBeNull();
   });
 });
