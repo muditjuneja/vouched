@@ -1,4 +1,4 @@
-import { normalizeDomain } from "../envelope/entities";
+import { tryNormalizeDomain } from "../envelope/entities";
 import type { GA4Property } from "../clients/google/analytics-ga4";
 import type { SearchConsoleSite } from "../clients/google/search-console";
 
@@ -9,9 +9,9 @@ export interface DiscoveredProperty {
   ga4PropertyId: string | null;
 }
 
-/** GSC site URLs come as either "sc-domain:example.com" or a full URL-prefix property like "https://example.com/"; normalizeDomain only understands the latter shape. */
-export function gscSiteDomain(siteUrl: string): string {
-  return normalizeDomain(siteUrl.startsWith("sc-domain:") ? siteUrl.slice("sc-domain:".length) : siteUrl);
+/** GSC site URLs come as either "sc-domain:example.com" or a full URL-prefix property like "https://example.com/"; normalizeDomain only understands the latter shape. Null for an entry with no readable hostname, which callers skip. */
+export function gscSiteDomain(siteUrl: string): string | null {
+  return tryNormalizeDomain(siteUrl.startsWith("sc-domain:") ? siteUrl.slice("sc-domain:".length) : siteUrl);
 }
 
 /**
@@ -35,14 +35,14 @@ export function buildDiscoveredProperties(
 
   for (const site of gscSites) {
     const domain = gscSiteDomain(site.siteUrl);
-    if (existingDomains.has(domain)) continue;
+    if (!domain || existingDomains.has(domain)) continue;
     byDomain.set(domain, { name: domain, primaryDomain: domain, gscSiteUrl: site.siteUrl, ga4PropertyId: null });
   }
 
   for (const property of ga4Properties) {
     if (!property.domain) continue;
-    const domain = normalizeDomain(property.domain);
-    if (existingDomains.has(domain)) continue;
+    const domain = tryNormalizeDomain(property.domain);
+    if (!domain || existingDomains.has(domain)) continue;
     const existing = byDomain.get(domain);
     if (existing) {
       existing.ga4PropertyId = property.property;

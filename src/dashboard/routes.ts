@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { csrf } from "hono/csrf";
-import { authenticateDashboardRequest, getTenantEmail, revokeClerkSession } from "../auth/clerk";
+import { authenticateDashboardRequest, getTenantEmail, revokeClerkSession, signOutCookies } from "../auth/clerk";
 import { checkConnectionState, getValidAccessToken, type ConnectionState } from "../auth/google-oauth";
 import { isScopeGroup, SCOPE_GROUPS } from "../auth/oauth-routes";
 import { listCostLog } from "../clients/dataforseo/cost-tracker";
@@ -27,7 +27,7 @@ import {
   type TenantContext
 } from "../db/team";
 import { addWebsite, deleteWebsite, listWebsites, updateWebsite } from "../db/websites";
-import { normalizeDomain } from "../envelope/entities";
+import { tryNormalizeDomain } from "../envelope/entities";
 import { MONTHLY_QUOTA_USD, TEAM_SEATS } from "../billing/quotas";
 import { buildDiscoveredProperties, type DiscoveredProperty } from "./discovery";
 import { markNotifiedWithCooldown } from "../email/dedup";
@@ -254,6 +254,9 @@ dashboard.use("*", async (c, next) => {
   // a page down or runs on every form post.
   if (c.req.method === "GET") await runInBackground(c, onboardUser(c.env, ctx.userId, { source: "dashboard" }));
   await next();
+  // Signed-in pages are never stored, so the back button after signing out
+  // can't bring one back.
+  c.res.headers.set("Cache-Control", "no-store");
   // A stale session token got silently refreshed via authenticateDashboardRequest's
   // GET probe (see its doc comment): carry the refreshed cookies onto whatever
   // response the actual route produced, so the browser's cookie jar picks up the
@@ -276,14 +279,8 @@ dashboard.all("/logout", async (c) => {
     if (auth.session?.sessionId) await revokeClerkSession(c.env, auth.session.sessionId);
   }
 
-  const expired = "Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Secure; SameSite=Lax";
-  // Clerk also sets __client_uat on the whole domain, which a host-only
-  // cookie clear doesn't touch.
-  const domain = new URL(c.req.url).hostname;
   const headers = new Headers();
-  headers.append("Set-Cookie", `__session=; ${expired}; HttpOnly`);
-  headers.append("Set-Cookie", `__client_uat=; ${expired}`);
-  headers.append("Set-Cookie", `__client_uat=; Domain=${domain}; ${expired}`);
+  for (const cookie of signOutCookies(c.req.raw)) headers.append("Set-Cookie", cookie);
   headers.append("Location", "/?logged_out=1");
   return new Response(null, { status: 303, headers });
 });
@@ -353,7 +350,7 @@ dashboard.get("/websites", async (c) => {
     gsc: row.gsc_site_url ? gscState : "not_configured",
     ga4: row.ga4_property_id ? ga4State : "not_configured"
   }));
-  const existingDomains = new Set(websiteRows.map((row) => normalizeDomain(row.primary_domain)));
+  const existingDomains = new Set(websiteRows.map((row) => tryNormalizeDomain(row.primary_domain) ?? row.primary_domain));
   const { discovered, gscSites, gscError, ga4Properties, ga4Error } = await discoverProperties(env, tenantId, gscState, ga4State, existingDomains);
   const connectedParam = c.req.query("connected");
   const actionParam = c.req.query("action");

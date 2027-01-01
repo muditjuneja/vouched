@@ -189,6 +189,14 @@ describe("dashboard logout", () => {
     expect(res.headers.getSetCookie()).toContain("__client_uat=; Domain=vouchedhq.com; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Secure; SameSite=Lax");
   });
 
+  it("clears Clerk's suffixed cookies too, and leaves unrelated ones alone", async () => {
+    authenticateDashboardRequest.mockResolvedValueOnce({ session: null, handshakeRedirect: null, refreshedSetCookies: [] });
+    const headers = { Cookie: "__session_Ab12=x; __client_uat_Ab12=1790000000; __refresh_Ab12=y; theme=dark" };
+    const res = await dashboard.request("https://vouchedhq.com/logout", { headers }, clerkEnv());
+    const cleared = new Set(res.headers.getSetCookie().map((c) => c.split("=")[0]));
+    expect(cleared).toEqual(new Set(["__session", "__client_uat", "__refresh", "__session_Ab12", "__client_uat_Ab12", "__refresh_Ab12"]));
+  });
+
   it("does the handshake first when the session needs refreshing, and signs out when it comes back", async () => {
     revokeClerkSession.mockClear();
     const handshake = new Response(null, { status: 303, headers: { Location: "https://clerk.example.com/handshake" } });

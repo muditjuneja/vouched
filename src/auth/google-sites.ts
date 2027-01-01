@@ -2,7 +2,7 @@ import { listPropertiesWithDomains } from "../clients/google/analytics-ga4";
 import { listSites, type SearchConsoleSite } from "../clients/google/search-console";
 import { gscSiteDomain } from "../dashboard/discovery";
 import { addWebsite, getWebsiteByDomain, listWebsites, updateWebsite, type WebsiteRow } from "../db/websites";
-import { normalizeDomain } from "../envelope/entities";
+import { tryNormalizeDomain } from "../envelope/entities";
 import type { Env } from "../types/env";
 import type { ScopeGroup } from "../db/google-tokens";
 import { checkConnectionState, getValidAccessToken } from "./google-oauth";
@@ -23,7 +23,7 @@ function searchConsoleSiteFor(sites: SearchConsoleSite[], domain: string): strin
 async function googlePropertyFor(env: Env, domain: string, scopeGroup: ScopeGroup, tenantId: string | null): Promise<string | null> {
   const accessToken = await getValidAccessToken(env, scopeGroup, tenantId);
   if (scopeGroup === "webmaster_console") return searchConsoleSiteFor(await listSites(accessToken), domain);
-  const property = (await listPropertiesWithDomains(accessToken)).find((p) => p.domain && normalizeDomain(p.domain) === domain);
+  const property = (await listPropertiesWithDomains(accessToken)).find((p) => p.domain && tryNormalizeDomain(p.domain) === domain);
   return property?.property ?? null;
 }
 
@@ -66,9 +66,5 @@ export async function findWebsiteForScope(env: Env, domain: string, scopeGroup: 
 }
 
 function safeNormalize(domain: string): string {
-  try {
-    return normalizeDomain(domain);
-  } catch {
-    return domain;
-  }
+  return tryNormalizeDomain(domain) ?? domain;
 }

@@ -52,6 +52,15 @@ describe("buildDiscoveredProperties", () => {
     expect(result).toEqual([{ name: "new.com", primaryDomain: "new.com", gscSiteUrl: "sc-domain:new.com", ga4PropertyId: null }]);
   });
 
+  it("skips Google entries with no readable hostname instead of throwing", () => {
+    const result = buildDiscoveredProperties(
+      [gscSite("sc-set:abc"), gscSite("sc-domain:"), gscSite("sc-domain:example.com")],
+      [ga4Property("properties/1", "Broken", "not a domain")],
+      new Set()
+    );
+    expect(result.map((p) => p.primaryDomain)).toEqual(["example.com"]);
+  });
+
   it("returns nothing when both lists are empty", () => {
     expect(buildDiscoveredProperties([], [], new Set())).toEqual([]);
   });
